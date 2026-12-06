@@ -109,6 +109,59 @@ const mongoose = require('mongoose');
   r = await api('POST', '/api/plan-trip', { name: 'Guest Planner', phone: '9999999999', destinations: ['Nainital'] });
   check('plan trip guest submit', r.status === 201);
 
+  // ---------- Site content / gallery / notifications ----------
+  const { bootstrapContent } = require(path.join(__dirname, '..', 'utils/bootstrap'));
+  await bootstrapContent();
+
+  r = await api('GET', '/api/site');
+  check('site content bootstrapped', r.status === 200 && r.json.data.founders.length === 2 && r.json.data.heroSlides.length === 4, JSON.stringify(r.json).slice(0, 300));
+  check('both founders titled Founder', r.json?.data?.founders?.every((f) => f.role === 'Founder'));
+
+  r = await api('PUT', '/api/site', { about: { heading: 'Hello' } }, userToken);
+  check('customer blocked from editing site', r.status === 401 || r.status === 403);
+
+  r = await api('PUT', '/api/site', { stats: [{ icon: 'users', value: 6000, suffix: '+', label: 'Travellers' }] }, staffToken);
+  check('staff edits site stats', r.status === 200 && r.json.data.stats[0].value === 6000 && r.json.data.founders.length === 2);
+
+  r = await api('GET', '/api/gallery');
+  check('gallery seeded with client photos', r.status === 200 && r.json.count === 7, JSON.stringify(r.json).slice(0, 200));
+  const firstPhoto = r.json?.data?.[0]?._id;
+
+  r = await api('PATCH', `/api/gallery/${firstPhoto}`, { caption: 'Edited caption', isActive: false }, staffToken);
+  check('staff edits gallery photo', r.status === 200 && r.json.data.caption === 'Edited caption');
+  r = await api('GET', '/api/gallery');
+  check('hidden photo not public', r.json.count === 6);
+  r = await api('POST', '/api/gallery/bulk', { images: ['https://res.cloudinary.com/x/a.jpg', 'https://res.cloudinary.com/x/b.jpg'] }, staffToken);
+  check('bulk add gallery photos', r.status === 201 && r.json.count === 2);
+  r = await api('DELETE', `/api/gallery/${firstPhoto}`, null, staffToken);
+  check('staff deletes gallery photo', r.status === 200);
+
+  r = await api('GET', '/api/static/../../.env');
+  check('static seed dir does not leak files', r.status === 404);
+
+  r = await api('POST', '/api/tour-packages', { title: 'Auli Snow Escape', nights: 2, days: 3, price: 9999 }, staffToken);
+  check('create tour package', r.status === 201);
+  await new Promise((res) => setTimeout(res, 300));
+  r = await api('GET', '/api/notifications');
+  check('new trip auto-creates notification', r.status === 200 && r.json.count === 1 && r.json.data[0].refType === 'TourPackage' && r.json.data[0].pushStatus === 'skipped', JSON.stringify(r.json).slice(0, 300));
+
+  r = await api('POST', '/api/notifications', { title: 'Diwali offer: 10% off', body: 'Book before 31st' }, staffToken);
+  check('staff sends custom notification', r.status === 201);
+  r = await api('POST', '/api/notifications', { title: 'Hack' }, userToken);
+  check('customer blocked from sending notifications', r.status === 401 || r.status === 403);
+  r = await api('POST', '/api/notifications/devices', { token: 'x'.repeat(40), platform: 'android' });
+  check('device token registration', r.status === 200);
+
+  const loginRes = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': 'android' }, body: JSON.stringify({ email: 'customer@test.com', password: 'Pass@1234' }) }).then((x) => x.json());
+  check('android login returns refresh token', !!loginRes.refreshToken);
+  r = await api('POST', '/api/auth/refresh', { refreshToken: loginRes.refreshToken });
+  check('refresh via body token (app restart)', r.status === 200 && !!r.json.accessToken);
+
+  const corsRes = await fetch(base + '/api/health', { headers: { Origin: 'https://uk04explorefrontend.vercel.app' } });
+  check('CORS allows live website origin', corsRes.headers.get('access-control-allow-origin') === 'https://uk04explorefrontend.vercel.app');
+  const corsBad = await fetch(base + '/api/health', { headers: { Origin: 'https://evil.example.com' } });
+  check('CORS blocks unknown origin', !corsBad.headers.get('access-control-allow-origin') && corsBad.status === 200);
+
   console.log(`\n${failures === 0 ? 'ALL TESTS PASSED' : failures + ' TEST(S) FAILED'}`);
   server.close();
   await mongoose.disconnect();

@@ -15,6 +15,9 @@ const PERMISSION_MODULES = [
   'staff',
   'reports',
   'settings',
+  'content',
+  'gallery',
+  'notifications',
 ];
 
 const staffSchema = new mongoose.Schema(

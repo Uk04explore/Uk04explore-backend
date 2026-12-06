@@ -6,6 +6,6 @@ const ctrl = require('../controllers/uploadController');
 const router = express.Router();
 
 router.post('/image', protectStaff, upload.single('image'), ctrl.uploadImage);
-router.post('/images', protectStaff, upload.array('images', 10), ctrl.uploadImages);
+router.post('/images', protectStaff, upload.array('images', 20), ctrl.uploadImages);
 
 module.exports = router;

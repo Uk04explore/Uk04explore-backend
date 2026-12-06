@@ -5,8 +5,12 @@ const ApiError = require('./ApiError');
  * Generic CRUD handlers for simple catalog resources (Vehicle, Route, TourPackage,
  * ReligiousTour, Hotel). Public reads only return isActive:true docs unless the request
  * is authenticated as staff (adminView=true), so the admin dashboard can see inactive items too.
+ *
+ * Options:
+ *   populate  - mongoose populate spec for reads
+ *   onCreate  - (item, req) => void, fired after a successful create (e.g. send "new trip" notification)
  */
-function crudFactory(Model, { populate } = {}) {
+function crudFactory(Model, { populate, onCreate } = {}) {
   const getAll = asyncHandler(async (req, res) => {
     const adminView = Boolean(req.staff);
     const filter = adminView ? {} : { isActive: true };
@@ -28,6 +32,12 @@ function crudFactory(Model, { populate } = {}) {
 
   const createOne = asyncHandler(async (req, res) => {
     const item = await Model.create(req.body);
+    if (onCreate) {
+      // Fire-and-forget: a notification/push problem must never fail the create itself.
+      Promise.resolve()
+        .then(() => onCreate(item, req))
+        .catch((err) => console.warn(`${Model.modelName} onCreate hook failed:`, err.message));
+    }
     res.status(201).json({ success: true, data: item });
   });
 

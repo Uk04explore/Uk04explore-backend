@@ -10,12 +10,25 @@ const {
 } = require('../utils/tokens');
 const { sendEmail } = require('../config/email');
 
+// Native apps can't rely on cookies surviving a restart, so a client that sends
+// "X-Client: android" also gets the refresh token in the JSON body (and may send it back
+// in the body of /auth/refresh). Browsers keep using the httpOnly cookie only.
+const isNativeClient = (req) => ['android', 'ios'].includes(String(req.get('X-Client') || '').toLowerCase());
+
 const issueTokens = (res, user) => {
   const accessToken = signAccessToken({ id: user._id, type: 'user' });
   const refreshToken = signRefreshToken({ id: user._id, type: 'user' });
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
+  res.locals.refreshToken = refreshToken;
   return accessToken;
 };
+
+const tokenPayload = (req, res, accessToken, user) => ({
+  success: true,
+  accessToken,
+  ...(isNativeClient(req) ? { refreshToken: res.locals.refreshToken } : {}),
+  user: user.toSafeObject(),
+});
 
 const register = asyncHandler(async (req, res) => {
   const { name, email, phone, password } = req.body;
@@ -31,7 +44,7 @@ const register = asyncHandler(async (req, res) => {
     html: `<p>Hi ${name},</p><p>Your account is ready. Start planning your Uttarakhand trip with UK04 Explore.</p>`,
   }).catch((e) => console.error('welcome email failed', e.message));
 
-  res.status(201).json({ success: true, accessToken, user: user.toSafeObject() });
+  res.status(201).json(tokenPayload(req, res, accessToken, user));
 });
 
 const login = asyncHandler(async (req, res) => {
@@ -46,11 +59,11 @@ const login = asyncHandler(async (req, res) => {
   await user.save();
 
   const accessToken = issueTokens(res, user);
-  res.json({ success: true, accessToken, user: user.toSafeObject() });
+  res.json(tokenPayload(req, res, accessToken, user));
 });
 
 const refresh = asyncHandler(async (req, res) => {
-  const token = req.cookies?.[REFRESH_COOKIE_NAME];
+  const token = req.cookies?.[REFRESH_COOKIE_NAME] || req.body?.refreshToken;
   if (!token) throw new ApiError(401, 'Not authenticated');
   let decoded;
   try {
@@ -63,7 +76,7 @@ const refresh = asyncHandler(async (req, res) => {
   if (!user || !user.isActive) throw new ApiError(401, 'Not authenticated');
 
   const accessToken = issueTokens(res, user);
-  res.json({ success: true, accessToken, user: user.toSafeObject() });
+  res.json(tokenPayload(req, res, accessToken, user));
 });
 
 const logout = asyncHandler(async (req, res) => {
